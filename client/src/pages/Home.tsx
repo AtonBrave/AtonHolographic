@@ -39,79 +39,28 @@ export default function Home() {
       }
     `;
 
-    // Fragment shader for holographic effect
+    // Fragment shader - Original from fffuel.co
     const fragmentShaderSource = `
-      precision highp float;
-      uniform float time;
-      uniform vec2 resolution;
-
-      // Simplex noise function
-      vec3 permute(vec3 x) {
-        return mod(((x*34.0)+1.0)*x, 289.0);
-      }
-
-      float snoise(vec2 v) {
-        const vec4 C = vec4(0.211324865405187, 0.366025403784439, -0.577350269189626, 0.024390243902439);
-        vec2 i = floor(v + dot(v, C.yy));
-        vec2 x0 = v - i + dot(i, C.xx);
-        vec2 i1;
-        i1 = (x0.x > x0.y) ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
-        vec4 x12 = x0.xyxy + C.xxzz;
-        x12.xy -= i1;
-        i = mod(i, 289.0);
-        vec3 p = permute(permute(i.y + vec3(0.0, i1.y, 1.0)) + i.x + vec3(0.0, i1.x, 1.0));
-        vec3 m = max(0.5 - vec3(dot(x0, x0), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), 0.0);
-        m = m * m;
-        m = m * m;
-        vec3 x = 2.0 * fract(p * C.www) - 1.0;
-        vec3 h = abs(x) - 0.5;
-        vec3 ox = floor(x + 0.5);
-        vec3 a0 = x - ox;
-        m *= 1.79284291400159 - 0.85373472095314 * (a0 * a0 + h * h);
-        vec3 g;
-        g.x = a0.x * x0.x + h.x * x0.y;
-        g.yz = a0.yz * x12.xz + h.yz * x12.yw;
-        return 130.0 * dot(m, g);
-      }
-
-      void main() {
-        vec2 uv = gl_FragCoord.xy / resolution.xy;
-        
-        // Create holographic effect with multiple noise layers
-        float n1 = snoise(uv * 3.0 + time * 0.3);
-        float n2 = snoise(uv * 5.0 + time * 0.2 + vec2(10.0));
-        float n3 = snoise(uv * 8.0 + time * 0.15 + vec2(20.0));
-        
-        // Combine noise layers
-        float noise = n1 * 0.5 + n2 * 0.3 + n3 * 0.2;
-        
-        // Create wavy distortion
-        float wave = sin(uv.x * 10.0 + time) * cos(uv.y * 10.0 + time * 0.7);
-        
-        // Combine effects
-        float pattern = noise + wave * 0.3;
-        
-        // Create holographic colors using HSL-like color space
-        float hue = fract(pattern + time * 0.1);
-        
-        // Convert hue to RGB
-        vec3 color = vec3(
-          sin(hue * 6.28) * 0.5 + 0.5,
-          sin((hue + 0.333) * 6.28) * 0.5 + 0.5,
-          sin((hue + 0.666) * 6.28) * 0.5 + 0.5
-        );
-        
-        // Add iridescent effect
-        color += vec3(
-          sin(uv.x * 20.0 + time) * 0.3,
-          cos(uv.y * 20.0 + time * 0.8) * 0.3,
-          sin((uv.x + uv.y) * 15.0 + time * 0.6) * 0.3
-        );
-        
-        // Normalize and add brightness
-        color = normalize(color) * 0.8 + 0.2;
-        
-        gl_FragColor = vec4(color, 1.0);
+      #ifdef GL_ES
+      precision mediump float;
+      #endif
+      uniform vec2 u_resolution;
+      uniform float u_time;
+      uniform float u_washout;
+      uniform float u_zoom;
+      uniform float u_complexity;
+      uniform float u_mix;
+      void main(){
+        vec2 coord = u_zoom * (gl_FragCoord.xy - u_resolution / 3.5) / min(u_resolution.y, u_resolution.x);
+        float len;
+        for (int i = 0; i < 6; i++){
+          len = length(vec2(coord.x, coord.y));
+          coord.x = (coord.x + cos(coord.y + sin(len)) + sin(u_time / 16.0)) * u_complexity;
+          coord.y = (coord.y + sin(coord.x + cos(len)) + cos(u_time / 20.0)) * u_complexity;
+        }
+        vec3 base_color = vec3(max(u_washout, abs(cos(len * 4.0))), max(u_washout, abs(cos(len * 1.1))), max(u_washout, abs(cos(len * 0.0))));
+        vec3 final_color = mix(base_color, vec3(1.0), u_mix);
+        gl_FragColor = vec4(final_color, 1.0);
       }
     `;
 
@@ -168,8 +117,20 @@ export default function Home() {
     gl.vertexAttribPointer(positionLocation, 2, gl.FLOAT, false, 0, 0);
 
     // Get uniform locations
-    const timeLocation = gl.getUniformLocation(program, 'time');
-    const resolutionLocation = gl.getUniformLocation(program, 'resolution');
+    const timeLocation = gl.getUniformLocation(program, 'u_time');
+    const resolutionLocation = gl.getUniformLocation(program, 'u_resolution');
+    const washoutLocation = gl.getUniformLocation(program, 'u_washout');
+    const zoomLocation = gl.getUniformLocation(program, 'u_zoom');
+    const complexityLocation = gl.getUniformLocation(program, 'u_complexity');
+    const mixLocation = gl.getUniformLocation(program, 'u_mix');
+
+    // Default parameter values (matching fffuel.co defaults)
+    const defaultParams = {
+      washout: 0.3,
+      zoom: 1.5,
+      complexity: 0.9,
+      mix: 0.2,
+    };
 
     // Animation loop
     const animate = () => {
@@ -178,6 +139,10 @@ export default function Home() {
       // Set uniforms
       gl.uniform1f(timeLocation, timeRef.current);
       gl.uniform2f(resolutionLocation, canvas.width, canvas.height);
+      gl.uniform1f(washoutLocation, defaultParams.washout);
+      gl.uniform1f(zoomLocation, defaultParams.zoom);
+      gl.uniform1f(complexityLocation, defaultParams.complexity);
+      gl.uniform1f(mixLocation, defaultParams.mix);
 
       // Clear and draw
       gl.clearColor(0, 0, 0, 1);
